@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>確率操作機能付き WEBルーレット</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+      background: #f0f2f5;
+    }
+    .container {
+      display: flex;
+      gap: 30px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .wheel-box {
+      position: relative;
+      width: 320px;
+      height: 320px;
+    }
+    canvas {
+      border-radius: 50%;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.15);
+    }
+    .pointer {
+      position: absolute;
+      top: -10px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 0;
+      height: 0;
+      border-left: 15px solid transparent;
+      border-right: 15px solid transparent;
+      border-top: 25px solid #ff4757;
+      z-index: 10;
+    }
+    .controls {
+      background: #fff;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+      width: 320px;
+    }
+    .item-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 8px;
+      align-items: center;
+    }
+    input[type="text"] { width: 110px; padding: 6px; }
+    input[type="number"] { width: 60px; padding: 6px; }
+    button {
+      padding: 8px 12px;
+      cursor: pointer;
+      background: #2ed573;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      font-weight: bold;
+    }
+    button:disabled { background: #ccc; cursor: not-allowed; }
+    .btn-spin {
+      font-size: 18px;
+      padding: 12px;
+      margin-top: 15px;
+      width: 100%;
+      background: #ff4757;
+    }
+    #result {
+      margin-top: 15px;
+      font-size: 20px;
+      font-weight: bold;
+      text-align: center;
+      color: #2f3542;
+      min-height: 30px;
+    }
+  </style>
+</head>
+<body>
+
+<h1>WEBルーレット（確率操作対応）</h1>
+
+<div class="container">
+  <div class="wheel-box">
+    <div class="pointer"></div>
+    <canvas id="wheel" width="320" height="320"></canvas>
+  </div>
+
+  <div class="controls">
+    <h3>項目設定（重み＝当選確率の比率）</h3>
+    <div id="itemList"></div>
+    <button onclick="addItem()">＋ 項目を追加</button>
+    <button class="btn-spin" id="spinBtn" onclick="spin()">スタート！</button>
+    <div id="result"></div>
+  </div>
+</div>
+
+<script>
+// 初期項目データ（name: 名称, weight: 確率比率, color: 色）
+let items = [
+  { name: '大吉', weight: 10, color: '#ff6b6b' },
+  { name: '中吉', weight: 30, color: '#feca57' },
+  { name: '小吉', weight: 50, color: '#48dbfb' },
+  { name: '凶',   weight: 10, color: '#ff9ff3' }
+];
+
+const canvas = document.getElementById('wheel');
+const ctx = canvas.getContext('2d');
+let currentAngle = 0; // 現在の回転角度（ラジアン）
+let isSpinning = false;
+
+// 設定UIの描画
+function renderInputs() {
+  const list = document.getElementById('itemList');
+  list.innerHTML = '';
+  items.forEach((item, i) => {
+    const row = document.createElement('div');
+    row.className = 'item-row';
+    row.innerHTML = `
+      <input type="text" value="${item.name}" onchange="items[${i}].name=this.value; drawWheel();">
+      <input type="number" min="1" value="${item.weight}" placeholder="重み" onchange="items[${i}].weight=Number(this.value);">
+      <button onclick="removeItem(${i})" ${items.length <= 2 ? 'disabled' : ''}>削除</button>
+    `;
+    list.appendChild(row);
+  });
+}
+
+function addItem() {
+  const colors = ['#ff6b6b', '#feca57', '#48dbfb', '#ff9ff3', '#1dd1a1', '#54a0ff'];
+  const nextColor = colors[items.length % colors.length];
+  items.push({ name: `項目${items.length + 1}`, weight: 10, color: nextColor });
+  renderInputs();
+  drawWheel();
+}
+
+function removeItem(index) {
+  if (items.length <= 2) return;
+  items.splice(index, 1);
+  renderInputs();
+  drawWheel();
+}
+
+// 円盤の描画（見た目は均等分割）
+function drawWheel() {
+  const numItems = items.length;
+  const sliceAngle = (2 * Math.PI) / numItems;
+  const radius = canvas.width / 2;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  items.forEach((item, i) => {
+    const start = currentAngle + i * sliceAngle;
+    const end = start + sliceAngle;
+
+    // 扇形の描画
+    ctx.beginPath();
+    ctx.moveTo(radius, radius);
+    ctx.arc(radius, radius, radius, start, end);
+    ctx.fillStyle = item.color;
+    ctx.fill();
+    ctx.stroke();
+
+    // テキスト描画
+    ctx.save();
+    ctx.translate(radius, radius);
+    ctx.rotate(start + sliceAngle / 2);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText(item.name, radius - 20, 5);
+    ctx.restore();
+  });
+}
+
+// 【確率操作のコア】重みに基づくランダム選出ロジック
+function getWeightedRandomIndex() {
+  const totalWeight = items.reduce((sum, item) => sum + item.weight, 0);
+  let random = Math.random() * totalWeight;
+
+  for (let i = 0; i < items.length; i++) {
+    if (random < items[i].weight) return i;
+    random -= items[i].weight;
+  }
+  return 0;
+}
+
+// 回転処理
+function spin() {
+  if (isSpinning) return;
+  isSpinning = true;
+  document.getElementById('spinBtn').disabled = true;
+  document.getElementById('result').innerText = '';
+
+  // 1. 重み計算で事前に当選インデックスを決定
+  const winningIndex = getWeightedRandomIndex();
+
+  // 2. 当選項目が真上（12時方向 = 1.5 * Math.PI）にピタリと止まる目標角度を計算
+  const numItems = items.length;
+  const sliceAngle = (2 * Math.PI) / numItems;
+  const targetSectorCenter = (winningIndex + 0.5) * sliceAngle;
+
+  let targetAngleOffset = (1.5 * Math.PI - targetSectorCenter) % (2 * Math.PI);
+  if (targetAngleOffset < 0) targetAngleOffset += 2 * Math.PI;
+
+  // 5回転（10 * Math.PI）分の演出用回転を足す
+  const totalExtraRotations = 10 * Math.PI;
+  const currentMod = currentAngle % (2 * Math.PI);
+  const targetAngle = currentAngle + (2 * Math.PI - currentMod) + totalExtraRotations + targetAngleOffset;
+
+  // 3. イージング（減速しながら止まる）アニメーション
+  const startAngle = currentAngle;
+  const duration = 4500; // アニメーション時間（ミリ秒）
+  const startTime = performance.now();
+
+  function animate(now) {
+    const elapsed = now - startTime;
+    const progress = Math.min(elapsed / duration, 1);
+
+    // イージング関数 (Ease-Out Cubic)
+    const easeOut = 1 - Math.pow(1 - progress, 3);
+    currentAngle = startAngle + (targetAngle - startAngle) * easeOut;
+
+    drawWheel();
+
+    if (progress < 1) {
+      requestAnimationFrame(animate);
+    } else {
+      isSpinning = false;
+      document.getElementById('spinBtn').disabled = false;
+      document.getElementById('result').innerText = `結果：${items[winningIndex].name}`;
+    }
+  }
+
+  requestAnimationFrame(animate);
+}
+
+// 初期実行
+renderInputs();
+drawWheel();
+</script>
+
+</body>
+</html>
